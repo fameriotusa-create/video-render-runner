@@ -1,0 +1,97 @@
+name: US Living Shorts 20-Runner Render (The Empty Lunchbox)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/render.yml'
+      - 'scripts/**'
+      - 'assets/**'
+
+jobs:
+  render_chunks:
+    name: Render Chunk ${{ matrix.chunk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install system & Python dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          pip install --quiet numpy opencv-python-headless pillow scipy
+
+      - name: Render Living Environment chunk ${{ matrix.chunk }}
+        run: |
+          mkdir -p out/chunks
+          python3 scripts/render_chunk.py \
+            --storyboard scripts/storyboard.json \
+            --assets-dir assets/scenes \
+            --chunk ${{ matrix.chunk }} \
+            --total-chunks 20 \
+            --out out/chunks/chunk_${{ matrix.chunk }}.mp4
+
+      - name: Upload chunk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: out/chunks/chunk_${{ matrix.chunk }}.mp4
+          retention-days: 3
+
+  merge_and_master:
+    name: Merge 20 Chunks, Master Audio (-14 LUFS) & QC
+    needs: render_chunks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg & Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          pip install --quiet numpy scipy
+
+      - name: Download all 20 rendered chunks
+        uses: actions/download-artifact@v4
+        with:
+          path: out/downloaded
+          pattern: chunk-*
+          merge-multiple: true
+
+      - name: Merge chunks, master 48kHz audio (-14 LUFS), burn captions & run QC
+        run: |
+          mkdir -p out/final
+          python3 scripts/master_audio_and_merge.py \
+            --storyboard scripts/storyboard.json \
+            --chunks-dir out/downloaded \
+            --total-chunks 20 \
+            --vo assets/audio/vo_48k_stereo.wav \
+            --out out/final/empty_lunchbox_us_1080x1920_30fps.mp4
+
+      - name: Upload final master Short MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-lunchbox-us-short-master
+          path: out/final/empty_lunchbox_us_1080x1920_30fps.mp4
+          retention-days: 14
